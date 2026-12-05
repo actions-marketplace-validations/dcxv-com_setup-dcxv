@@ -1,0 +1,35 @@
+name: Setup DCXV CLI
+description: Install the dcxv CLI (DCXV cloud and dedicated servers) on a runner, SHA256-verified, with an optional API token
+author: DCXV INTERNATIONAL LTD
+branding:
+  icon: server
+  color: blue
+
+inputs:
+  version:
+    description: dcxv version to install, `latest` or X.Y.Z (for example 0.15.0 or v0.15.0)
+    required: false
+    default: latest
+  token:
+    description: DCXV API token (pass a secret). When set, DCXV_TOKEN is exported to the following steps of the job
+    required: false
+    default: ''
+
+outputs:
+  version:
+    description: The installed dcxv version, for example 0.15.0
+    value: ${{ steps.install.outputs.version }}
+  path:
+    description: Full path of the installed dcxv binary
+    value: ${{ steps.install.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      # inputs go through env, never into the script text
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/install.sh"

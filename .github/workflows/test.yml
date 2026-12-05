@@ -1,0 +1,103 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    # a new dcxv-cli release must keep working with `latest`
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15-intel: the Intel macOS image (macos-13 is retired)
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Latest
+        id: latest
+        uses: ./
+      - name: Check latest
+        shell: bash
+        env:
+          OUT_VERSION: ${{ steps.latest.outputs.version }}
+          OUT_PATH: ${{ steps.latest.outputs.path }}
+        run: |
+          set -euo pipefail
+          want=$(curl -fsS -o /dev/null -w '%{redirect_url}' https://github.com/dcxv-com/dcxv-cli/releases/latest)
+          want="${want##*/tag/v}"
+          got=$(dcxv --version | tr -d '\r')
+          echo "latest: want $want, output $OUT_VERSION, dcxv --version $got, path $OUT_PATH"
+          [ "$OUT_VERSION" = "$want" ]
+          [ "$got" = "$want" ]
+          [ "$("$OUT_PATH" --version | tr -d '\r')" = "$want" ]
+
+      - name: Pinned, with a token
+        id: pinned
+        uses: ./
+        with:
+          version: v0.14.0
+          token: not-a-real-token
+      - name: Check pinned
+        shell: bash
+        env:
+          OUT_VERSION: ${{ steps.pinned.outputs.version }}
+          OUT_PATH: ${{ steps.pinned.outputs.path }}
+        run: |
+          set -euo pipefail
+          got=$(dcxv --version | tr -d '\r')
+          echo "pinned: output $OUT_VERSION, dcxv --version $got, path $OUT_PATH"
+          [ "$OUT_VERSION" = 0.14.0 ]
+          [ "$got" = 0.14.0 ]
+          [ "$("$OUT_PATH" --version | tr -d '\r')" = 0.14.0 ]
+          [ "$DCXV_TOKEN" = not-a-real-token ]
+          case "$RUNNER_OS" in
+            Windows) [[ "$OUT_PATH" == *'\dcxv.exe' ]] || exit 1 ;;
+            *) [[ "$OUT_PATH" == */dcxv ]] || exit 1; [ -x "$OUT_PATH" ] ;;
+          esac
+
+  reject:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Bad version
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          version: 0.15.0; echo injected
+      - name: Expect a failure and nothing installed
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.bad.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          [ "$OUTCOME" = failure ]
+          ! command -v dcxv
+
+  script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Script tests (tampered binary, missing checksum, bad input)
+        run: bash test/install.test.sh
